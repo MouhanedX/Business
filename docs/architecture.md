@@ -8,7 +8,7 @@
 
 1. **Mesurer** — profils synthétiques, dernier état équipement et calcul réseau agrégé.
 2. **Prévoir** — source synthétique par défaut (modèles entraînés/cachés sur données synthétiques), ou modèles publics UCI/PVGIS préentraînés sélectionnés dans l'interface; l'horizon est de 24 h.
-3. **Décider** — LP de peak shaving sous contraintes de puissance, énergie BESS, énergie EV équilibrée et réduction HVAC.
+3. **Décider** — LP de peak shaving sous contraintes de puissance, énergie BESS (charge, décharge, SOC final égal ou supérieur au SOC initial), rattrapage EV après report et réduction HVAC. L'horizon va de 7 h à 7 h.
 4. **Agir** — consignes HMAC publiées sur le bus puis appliquées par les agents.
 5. **Vérifier** — mesure du résultat, contrôle des seuils réseau et journalisation de l'écart et des anomalies.
 
@@ -65,25 +65,28 @@ Les API distantes, gestion d'identités et réplication cloud ne sont pas implé
 - Le passage sur jeux publics a été exécuté. Le rapport, les données préparées, les prévisions et les artefacts sont sous `outputs/training/` et `models/`; les URL, licences, unités et périodes sont dans `outputs/training/training_metrics.json`.
 - Le choix de source **Modèles publics entraînés (UCI / PVGIS)** charge les artefacts joblib mis en cache et transmet leurs prévisions à l'optimiseur. La charge UCI (un foyer français) est normalisée à la charge moyenne configurée du site; le rendement PVGIS (kW/kWp) est multiplié par la puissance PV installée. Les métriques sont mises à l'échelle de la même façon. Cette adaptation n'efface pas la limite de transfert géographique; les modèles ne constituent pas une prévision STEG.
 - L'enveloppe solaire empêche une production PV prévue pendant la nuit.
-- La fonction `detect_anomalies` utilise Isolation Forest sur les mesures agrégées; les seuils opérationnels de tension, fréquence et transformateur sont contrôlés séparément.
-- `ider/optimizer.py` utilise `scipy.optimize.linprog` (HiGHS). Les variables BESS sont bornées en puissance et en énergie disponible; la baisse EV est compensée par une hausse d'énergie décalée; HVAC respecte ses limites de réduction et son budget énergétique de durée. Une limite maximale de réduction agrégée est configurable.
+- Le DERMS utilise `detect_zscore_anomalies` (z-score robuste); `detect_anomalies` (Isolation Forest) existe mais n'est appelée que par les tests; les seuils opérationnels de tension, fréquence et transformateur sont contrôlés séparément.
+- `ider/optimizer.py` utilise `scipy.optimize.linprog` (HiGHS). Le BESS se charge (heures solaires d'abord) et se décharge entre ses bornes de SOC, puis revient au moins à son SOC initial. Le rattrapage EV ne précède jamais le report et un terme de lissage limite le nouveau pic. Le HVAC respecte sa réduction maximale et un budget de durée (120 min par défaut). La réduction agrégée est plafonnée; la limite du transformateur est vérifiée mais n'est pas une contrainte du LP.
 
 La prévision synthétique est entraînée une fois par configuration de modèle et réutilisée en cache. Le pipeline public est lancé séparément avec `python train_models.py`; dashboard et CLI choisissent la source par paramètre, et ni l'un ni l'autre n'est un modèle de production validé sur l'historique d'un opérateur.
 
 ### 5. Marchés & opérateurs
 
-Le scénario nomme explicitement le contexte tunisien **STEG / DSO**, l'agrégateur et les prosumers, mais ne simule pas de marché de gros ou d'ordres contractuels. `ider/business.py` chiffre, à partir de la configuration et de la simulation, les économies d'énergie/pointe, le coût de centrale évité, CAPEX, ROI, report de CAPEX réseau et CO₂ évité. Des hypothèses YAML définissent aussi le partage des gains et les frais des quatre modèles économiques affichés.
+Le scénario nomme explicitement le contexte tunisien **STEG / DSO**, l'agrégateur et les prosumers, mais ne simule pas de marché de gros ou d'ordres contractuels. `ider/business.py` chiffre, à partir de la configuration et de la simulation, les économies d'énergie/pointe, le coût de centrale évité, CAPEX, temps de retour et CO₂ évité net (climatisation évitée moins pertes de batterie). Le report de CAPEX réseau est une hypothèse fixe. Des hypothèses YAML définissent aussi le partage des gains et les frais des quatre modèles économiques affichés.
 
-L'analyse de sensibilité relance réellement `run_scenario` pour huit valeurs de capacité BESS, de nombre d'EV et de tarif. Ses résultats sont cachés par paramètres et affichent écrêtement, économies mensuelles et ROI. Le modèle économique choisi recalcule la part mensuelle de l'agrégateur et du prosumer à partir des hypothèses YAML, sans altérer les flux physiques.
+L'analyse de sensibilité relance réellement `run_scenario` pour huit valeurs de capacité et de prix de batterie, de prime de pointe et de nombre d'EV. Le partage des gains est affiché pour les quatre modèles économiques, sans altérer les flux physiques.
 
 ## Dashboard dynamique
 
-`dashboard/app.py` appelle directement `run_scenario(params)` et conserve un seul résultat actif en `st.session_state`; il ne lit pas les exports historiques pour alimenter les pages. Le cache Streamlit indexe le résultat par paramètres.
+`dashboard/app.py` gère la navigation, `views.py` les pages, `figures.py` les graphiques, `state.py` les calculs en cache et l'état partagé, `theme.py` les styles. Toutes les pages lisent un seul `ScenarioResult`, conservé en `st.session_state`.
 
-- La sidebar regroupe Réseau, PV, BESS, EV, HVAC/météo, Économie et Scénario. Les presets YAML sont Quartier résidentiel Tunis (200 foyers), Été chaud (forte clim), Forte pénétration EV et Sans batterie.
-- **Appliquer** valide et recalcule; **Réinitialiser** remet les défauts YAML; **Enregistrer** conserve nom et paramètres en session/SQLite; **Comparer** recalcule plusieurs scénarios sélectionnés; trois contrôles téléchargent le CSV, HTML et PNG du résultat actif.
-- Vue d'ensemble et scénario 19 h utilisent les KPI/courbes de ce résultat et tracent la limite de puissance active du transformateur. Agents DER offre curseur, Lecture/Pause temporisée et avancement pas à pas. Business affiche KPI, sources et MAE/RMSE, modèles de partage et sensibilités. Comparaison superpose les scénarios sauvegardés. Journal filtre les événements du calcul actif.
-- Le thème Streamlit est défini dans `.streamlit/config.toml`; unités, état de chargement, erreur de validation et mention **DONNÉES SIMULÉES** sont visibles dans l'interface.
+- Sept pages : Synthèse, Pointe du soir, Pilotage des ressources, Valeur métier, Comparaison, Paramètres, Journal d'audit.
+- La page Paramètres regroupe les hypothèses par onglet. Cas d'étude : sans batterie avec climatisation 120 min (départ), batterie 500 kWh, été chaud, forte pénétration EV, sans batterie avec climatisation 45 min.
+- **Appliquer** valide et recalcule; **Réinitialiser** restaure le cas de départ; **Enregistrer** écrit dans SQLite. La page Comparaison recalcule jusqu'à trois scénarios enregistrés.
+- Valeur métier compare le projet avec et sans batterie et calcule le prix de batterie qui la rembourserait sur sa durée de vie.
+- La mention **DONNÉES SIMULÉES** est visible sur chaque page.
+
+Captures actuelles : `outputs/figures/`.
 
 ## Sécurité et mode dégradé
 
