@@ -192,3 +192,5 @@ Le détail des composants, tables et flux est dans [docs/architecture.md](docs/a
 - Adaptateur de persistance vers **PostgreSQL** ou **Firebase** derrière la couche `ider/db.py`.
 - Flux de mesures terrain validées, modèle réseau détaillé, gestion des consentements EV/HVAC et secrets rotatifs.
 - Optimisation multi-départs, contraintes de confort individualisées, tarifs horaires réels validés et coûts de vieillissement BESS.
+#   i d e r - a i - o r c h e s t r a t o r  
+ 
