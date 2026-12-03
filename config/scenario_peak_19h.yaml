@@ -1,0 +1,133 @@
+scenario:
+  name: peak_19h
+  description: "Scénario synthétique de pointe résidentielle à 19 h en Tunisie."
+  timezone: Africa/Tunis
+  random_seed: 2026
+  step_minutes: 15
+  simulation_days: 30
+  households: 200
+  peak_hour: 19
+  season: summer
+  outdoor_temperature_c: 30
+  currency: DT
+  data_label: "DONNÉES SIMULÉES"
+
+database:
+  url: sqlite:///ider.db
+
+simulation:
+  reference_households: 200
+  base_load_kw: 600
+  evening_peak_kw: 400
+  pv_capacity_kw: 400
+  cloud_factor_min: 0.78
+  hvac_controllable_share: 0.20
+  hvac_weather_multiplier: 1.0
+  hvac_weather_model:
+    summer_reference_temperature_c: 30
+    summer_load_change_per_c: 0.025
+    winter_reference_temperature_c: 18
+    winter_load_change_per_c: 0.02
+    minimum_load_multiplier: 0.5
+    maximum_load_multiplier: 1.5
+
+grid:
+  nominal_voltage_pu: 1.0
+  voltage_min_pu: 0.95
+  voltage_max_pu: 1.05
+  nominal_frequency_hz: 50.0
+  frequency_min_hz: 49.8
+  frequency_max_hz: 50.2
+  transformer_capacity_kva: 1250
+  power_factor: 0.95
+  reference_load_kw: 500
+
+devices:
+  pv:
+    count: 40
+    p_max_kw_each: 10
+  bess:
+    count: 1
+    p_max_kw: 250
+    capacity_kwh: 500
+    soc_min: 0.10
+    soc_max: 0.90
+    initial_soc: 0.80
+    round_trip_efficiency: 0.90
+  ev:
+    count: 100
+    charger_p_max_kw_each: 7.4
+    energy_required_kwh_each: 12
+    arrival_hour_mean: 18
+    departure_hour_mean: 7
+  hvac:
+    count: 50
+    p_max_kw_each: 8
+    controllable_share: 0.20
+    max_reduction_fraction: 0.18
+    max_duration_minutes: 45
+    rebound_fraction: 0.05
+
+forecast:
+  source: synthetic
+  train_days: 30
+  test_days: 7
+  model: GradientBoostingRegressor
+  estimators: 80
+  anomaly_contamination: 0.02
+
+training_data:
+  pvgis_latitude: 36.8065
+  pvgis_longitude: 10.1815
+  pvgis_start_year: 2015
+  pvgis_end_year: 2023
+
+presets:
+  "Quartier résidentiel Tunis (200 foyers)": {}
+  "Été chaud (forte clim)":
+    season: summer
+    outdoor_temperature_c: 40
+    hvac_controllable_share: 0.30
+    hvac_max_reduction_fraction: 0.20
+  "Forte pénétration EV":
+    ev_count: 250
+    ev_charger_power_kw: 7.4
+  "Sans batterie":
+    bess_power_kw: 0
+    bess_capacity_kwh: 0
+
+optimizer:
+  bess_cost_weight: 0.001
+  ev_shift_cost_weight: 0.01
+  hvac_reduction_cost_weight: 0.02
+  max_peak_shaving_kw: 250
+
+business:
+  energy_tariff_dt_per_kwh: 0.32
+  monthly_peak_premium_dt_per_kw: 2.87
+  peak_plant_avoided_dt_per_kwh: 0.18
+  peak_event_hours_per_day: 0.25
+  bess_capex_dt_per_kwh: 45
+  software_capex_dt: 8000
+  integration_capex_dt: 7500
+  avoided_grid_capex_dt: 450000
+  avoided_grid_capex_fraction: 0.18
+  grid_emissions_kg_per_kwh: 0.55
+  days_per_month: 30
+  business_models:
+    "Abonnement SaaS":
+      aggregator_savings_share: 0.10
+      fixed_monthly_dt: 150
+      peak_shaved_kw_payment_dt: 0
+    "Gagnant-gagnant":
+      aggregator_savings_share: 0.30
+      fixed_monthly_dt: 0
+      peak_shaved_kw_payment_dt: 0
+    "Pay-per-use":
+      aggregator_savings_share: 0.10
+      fixed_monthly_dt: 0
+      peak_shaved_kw_payment_dt: 0.5
+    "Contrat d'efficacité":
+      aggregator_savings_share: 0.40
+      fixed_monthly_dt: 0
+      peak_shaved_kw_payment_dt: 0

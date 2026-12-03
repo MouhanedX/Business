@@ -1,0 +1,97 @@
+{
+  "label": "DONNÉES PUBLIQUES — provenance distincte, hors données STEG",
+  "created_at_utc": "2026-12-02T09:03:02.435668+00:00",
+  "seed": 2026,
+  "validation_fraction": 0.2,
+  "estimators": 40,
+  "load_model": {
+    "model_name": "GradientBoostingRegressor — UCI household load",
+    "target_unit": "kW (un foyer)",
+    "frequency": "15min",
+    "samples_total": 135846,
+    "samples_train": 108676,
+    "samples_test": 27170,
+    "final_model_samples": 135846,
+    "train_start": "2006-12-17T17:30:00",
+    "train_end": "2010-02-03T18:15:00",
+    "test_start": "2010-02-03T18:30:00",
+    "test_end": "2010-11-26T20:45:00",
+    "mae": 0.2872268776237773,
+    "rmse": 0.4832666241159689,
+    "persistence_mae": 0.2902444194402089,
+    "persistence_rmse": 0.503711240368293
+  },
+  "pv_model": {
+    "model_name": "GradientBoostingRegressor — PVGIS Tunis PV yield",
+    "target_unit": "kW/kWp (estimé PVGIS)",
+    "frequency": "1h",
+    "samples_total": 78864,
+    "samples_train": 63091,
+    "samples_test": 15773,
+    "final_model_samples": 78864,
+    "train_start": "2015-01-02T00:00:00",
+    "train_end": "2022-03-14T18:00:00",
+    "test_start": "2022-03-14T19:00:00",
+    "test_end": "2023-12-31T23:00:00",
+    "mae": 0.04067017567175536,
+    "rmse": 0.07467099966669052,
+    "persistence_mae": 0.0532173511697204,
+    "persistence_rmse": 0.09060373876423335
+  },
+  "sources": {
+    "load": {
+      "url": "https://archive.ics.uci.edu/dataset/235/individual+household+electric+power+consumption",
+      "citation": "UCI DOI 10.24432/C58K54",
+      "license": "CC BY 4.0 — vérifier les conditions à la source",
+      "geography": "Un foyer à Sceaux, France",
+      "raw_archive": "C:\\Users\\21627\\Desktop\\Projet business value\\data\\raw\\uci_household_power.zip",
+      "processing": "Puissance active moyenne agrégée à 15 minutes; bins avec moins de 12/15 valeurs écartés."
+    },
+    "pv": {
+      "url": "https://joint-research-centre.ec.europa.eu/photovoltaic-geographical-information-system-pvgis/using-pvgis-5/api-non-interactive-service_en",
+      "source": "PVGIS 5.3, sortie P horaire convertie de W vers kW/kWp",
+      "inputs": {
+        "location": {
+          "latitude": 36.8065,
+          "longitude": 10.1815,
+          "elevation": 7.0
+        },
+        "meteo_data": {
+          "radiation_db": "PVGIS-SARAH3",
+          "meteo_db": "ERA5",
+          "year_min": 2015,
+          "year_max": 2023,
+          "use_horizon": true,
+          "horizon_db": null,
+          "horizon_data": "DEM-calculated"
+        },
+        "mounting_system": {
+          "fixed": {
+            "slope": {
+              "value": 0,
+              "optimal": false
+            },
+            "azimuth": {
+              "value": 0,
+              "optimal": false
+            },
+            "type": "free-standing"
+          }
+        },
+        "pv_module": {
+          "technology": "c-Si",
+          "peak_power": 1.0,
+          "system_loss": 14.0
+        }
+      },
+      "raw_json": "C:\\Users\\21627\\Desktop\\Projet business value\\data\\raw\\pvgis_36.8065_10.1815_2015_2023.json",
+      "processing": "Série horaire calculée pour un système PV de référence de 1 kWp; pas une mesure de centrale."
+    }
+  },
+  "artifacts": {
+    "load_model": "C:\\Users\\21627\\Desktop\\Projet business value\\models\\load_forecaster_uci.joblib",
+    "pv_model": "C:\\Users\\21627\\Desktop\\Projet business value\\models\\pv_forecaster_pvgis_tunis.joblib",
+    "load_forecast_24h": "C:\\Users\\21627\\Desktop\\Projet business value\\outputs\\training\\load_next_24h_15min.csv",
+    "pv_forecast_24h": "C:\\Users\\21627\\Desktop\\Projet business value\\outputs\\training\\pv_next_24h_hourly.csv"
+  }
+}

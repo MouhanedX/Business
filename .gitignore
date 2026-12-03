@@ -1,0 +1,8 @@
+.venv/
+.venv-*/
+__pycache__/
+.pytest_cache/
+*.py[cod]
+ider.db
+data/raw/
+data/processed/
