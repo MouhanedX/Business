@@ -162,13 +162,18 @@ class MasterDERMS:
                 if source == "public" and scenario_config.get("season") == "summer"
                 else 1
             )
-            start_ts = datetime(2026, forecast_month, 1, 0, step_minutes)
+            # L'horizon part du matin : soleil, pointe du soir puis nuit de rattrapage.
+            start_hour = int(scenario_config["horizon_start_hour"])
+            start_ts = datetime(2026, forecast_month, 1, start_hour)
             bess_agent = self.agents.get("bess")
             if bess_agent is not None:
                 with self.session_factory() as session:
                     latest_bess_state = latest_state(session, bess_agent.device_id)
                 if latest_bess_state is not None:
-                    start_ts = latest_bess_state.ts + timedelta(minutes=step_minutes)
+                    next_ts = latest_bess_state.ts + timedelta(minutes=step_minutes)
+                    start_ts = next_ts.replace(hour=start_hour, minute=0)
+                    if start_ts < next_ts:
+                        start_ts += timedelta(days=1)
             if source == "public":
                 forecast = engine.forecast_horizon(
                     horizon_hours,
@@ -251,6 +256,7 @@ class MasterDERMS:
             bess_soc=float(bess["initial_soc"]),
             bess_p_max_kw=float(bess["p_max_kw"]),
             bess_soc_min=float(bess["soc_min"]),
+            bess_soc_max=float(bess["soc_max"]),
             bess_round_trip_efficiency=float(bess["round_trip_efficiency"]),
             ev_load_kw=self._ev_load_kw,
             ev_flex_kw=ev_flex,
@@ -259,6 +265,9 @@ class MasterDERMS:
             hvac_max_duration_minutes=float(device_config["hvac"]["max_duration_minutes"]),
             step_hours=step_hours,
             bess_cost_weight=float(optimizer_config["bess_cost_weight"]),
+            bess_pv_charge_cost_weight=float(optimizer_config["bess_pv_charge_cost_weight"]),
+            bess_grid_charge_cost_weight=float(optimizer_config["bess_grid_charge_cost_weight"]),
+            rebound_cost_weight=float(optimizer_config["rebound_cost_weight"]),
             ev_shift_cost_weight=float(optimizer_config["ev_shift_cost_weight"]),
             hvac_reduction_cost_weight=float(optimizer_config["hvac_reduction_cost_weight"]),
             max_peak_shaving_kw=float(optimizer_config["max_peak_shaving_kw"]),
@@ -288,7 +297,10 @@ class MasterDERMS:
         }
         requested = {
             "pv": -float(row["pv_forecast_kw"]),
-            "bess": -float(self.optimization.bess_discharge_kw[step_index]),
+            "bess": float(
+                self.optimization.bess_charge_kw[step_index]
+                - self.optimization.bess_discharge_kw[step_index]
+            ),
             "ev": max(
                 0.0,
                 float(self._ev_load_kw[step_index])

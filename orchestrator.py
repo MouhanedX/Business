@@ -63,6 +63,8 @@ class ScenarioParams:
     forecast_train_days: int
     forecast_test_days: int
     forecast_estimators: int
+    # Valeur des scénarios enregistrés avant que la durée soit réglable.
+    hvac_max_duration_minutes: float = 45.0
 
     def __post_init__(self) -> None:
         """Rejette les valeurs impossibles avant tout accès au moteur."""
@@ -90,6 +92,7 @@ class ScenarioParams:
             self.ev_charger_power_kw,
             self.hvac_controllable_share,
             self.hvac_max_reduction_fraction,
+            self.hvac_max_duration_minutes,
             self.outdoor_temperature_c,
             self.energy_tariff_dt_per_kwh,
             self.monthly_peak_premium_dt_per_kw,
@@ -121,6 +124,8 @@ class ScenarioParams:
             raise ValueError("La part HVAC pilotable doit être comprise entre 0 et 1")
         if not 0 <= self.hvac_max_reduction_fraction <= 1:
             raise ValueError("La réduction HVAC maximale doit être comprise entre 0 et 1")
+        if not 0 <= self.hvac_max_duration_minutes <= 1440:
+            raise ValueError("La durée HVAC doit être comprise entre 0 et 1440 minutes")
         if not -50 <= self.outdoor_temperature_c <= 60:
             raise ValueError("La température extérieure doit être comprise entre -50 et 60 °C")
         if self.season not in {"summer", "winter", "été", "hiver"}:
@@ -175,6 +180,7 @@ class ScenarioParams:
             ev_charger_power_kw=float(ev["charger_p_max_kw_each"]),
             hvac_controllable_share=float(simulation["hvac_controllable_share"]),
             hvac_max_reduction_fraction=float(hvac["max_reduction_fraction"]),
+            hvac_max_duration_minutes=float(hvac["max_duration_minutes"]),
             outdoor_temperature_c=float(scenario["outdoor_temperature_c"]),
             season=str(scenario["season"]),
             energy_tariff_dt_per_kwh=float(business["energy_tariff_dt_per_kwh"]),
@@ -227,6 +233,12 @@ def load_config(scenario: str) -> dict[str, Any]:
     return config
 
 
+def default_params(config: dict[str, Any]) -> ScenarioParams:
+    """Retourne le scénario de départ : le YAML modifié par son premier cas d'étude."""
+    preset = next(iter(config.get("presets", {}).values()), {})
+    return replace(ScenarioParams.from_config(config), **preset)
+
+
 def _save_outputs(
     output_dir: Path,
     results: pd.DataFrame,
@@ -267,7 +279,7 @@ def _save_outputs(
             ("ROI (années)", f"{kpis.roi_years:.2f}"),
             ("CAPEX réseau reporté (DT)", f"{kpis.avoided_grid_capex_dt:.2f}"),
             ("CAPEX réseau reporté (%)", f"{kpis.avoided_grid_capex_percent:.1f}"),
-            ("CO₂ évité (tonnes/an)", f"{kpis.avoided_co2_tonnes_per_year:.2f}"),
+            ("CO₂ évité net (tonnes/an)", f"{kpis.avoided_co2_tonnes_per_year:.2f}"),
         )
     )
     metric_lines = [
@@ -373,6 +385,7 @@ def _config_for_params(params: ScenarioParams) -> dict[str, Any]:
     hvac = devices["hvac"]
     hvac["count"] = max(1, round(int(hvac["count"]) * household_ratio))
     hvac["max_reduction_fraction"] = params.hvac_max_reduction_fraction
+    hvac["max_duration_minutes"] = params.hvac_max_duration_minutes
     hvac["controllable_share"] = params.hvac_controllable_share
     business.update(
         {
@@ -465,6 +478,8 @@ def run_scenario(
                 "pv_kw": pv_generation_kw,
                 "bess_kw": state_by_type["bess"].p_kw,
                 "bess_soc": state_by_type["bess"].soc,
+                "bess_charge_pv_kw": float(optimization.bess_charge_pv_kw[index]),
+                "bess_charge_grid_kw": float(optimization.bess_charge_grid_kw[index]),
                 "ev_kw": state_by_type["ev"].p_kw,
                 "ev_baseline_kw": ev_load_kw,
                 "hvac_baseline_kw": hvac_load_kw,
@@ -483,12 +498,17 @@ def run_scenario(
         ).sum()
         * step_hours
     )
+    # Le SOC revient à son niveau initial : l'écart charge - décharge est une perte.
+    battery_loss = max(
+        0.0, float(results["bess_kw"].to_numpy(dtype=float).sum() * step_hours)
+    )
     kpis = calculate_business_kpis(
         peak_before_kw=float(results["peak_before_kw"].max()),
         peak_after_kw=float(results["peak_after_kw"].max()),
         hvac_energy_saved_kwh_per_day=hvac_energy_saved,
         bess_capacity_kwh=float(config["devices"]["bess"]["capacity_kwh"]),
         config=config["business"],
+        battery_loss_kwh_per_day=battery_loss,
     )
     run_id = str(uuid.uuid4())
     if master.forecast_engine is None or master.forecast_engine.metrics is None:
@@ -544,7 +564,7 @@ def main() -> None:
     parser.add_argument("--scenario", default="peak_19h", help="Nom de scénario dans config/")
     arguments = parser.parse_args()
     result = run_scenario(
-        ScenarioParams.from_config(load_config(arguments.scenario)),
+        default_params(load_config(arguments.scenario)),
         persist=True,
     )
     print("Étapes effectuées : load_agents(), forecast_horizon(24), "

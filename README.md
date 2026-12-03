@@ -1,14 +1,21 @@
 # iDER AI Orchestrator
 
-Démonstrateur universitaire **Digital Grid 2026 — Use case 2 : iDER**, pour illustrer le passage de ressources DER en silos à une orchestration coordonnée selon la boucle **Mesurer → Prévoir → Décider → Agir → Vérifier**.
+Prototype académique réalisé pour le cours **Business Value** (**Digital Grid 2026 — Use case 2 : iDER**), pour illustrer le passage de ressources DER en silos à une orchestration coordonnée selon la boucle **Mesurer → Prévoir → Décider → Agir → Vérifier**.
 
 > **DONNÉES SIMULÉES** — Ce projet ne contient aucune mesure réelle de la STEG, aucun tarif contractuel et aucune donnée client. Les profils, équipements, prix, émissions et résultats sont synthétiques et servent uniquement à une démonstration pédagogique.
 
 ## Scénario
 
-Le scénario `peak_19h` représente une pointe résidentielle tunisienne. Le DERMS anticipe la pointe, décharge le BESS dans ses limites de SOC, décale la recharge agrégée des EV, réduit temporairement le HVAC et vérifie tension, fréquence et transformateur.
+Le scénario `peak_19h` représente une pointe résidentielle tunisienne. Le DERMS anticipe la pointe, décale la recharge agrégée des EV, réduit temporairement le HVAC, utilise le BESS si le cas étudié en contient un, et vérifie tension, fréquence et transformateur.
 
-Une exécution locale de référence a calculé environ **231 kW** d'écrêtement, **1 155 DT/mois** d'économies, un **ROI de 2,74 ans** et un report de CAPEX réseau de **81 000 DT (18 %)**. Ces montants sont calculés à partir de la simulation et des paramètres YAML; ils ne sont pas des données ou promesses réelles.
+Le scénario de départ, **sans batterie** et avec la climatisation pilotable jusqu'à **120 min**, calcule environ **145 kW** d'écrêtement, **1 090 DT/mois** d'économies, 15 500 DT d'investissement et un temps de retour de **1,2 an**. Avec la batterie de 500 kWh : 231 kW, 1 204 DT/mois, 445 500 DT et 30,8 ans. Ces montants sont simulés à partir du YAML. Le report de CAPEX réseau (81 000 DT) est une hypothèse fixe.
+
+Hypothèses du modèle :
+
+- L'horizon va de 7 h à 7 h. La batterie se recharge (heures solaires d'abord) et revient à son SOC initial de 20 %.
+- La recharge EV n'est rattrapée qu'après avoir été reportée.
+- Prix batterie de 860 DT/kWh : milieu de 821-900 DT/kWh, estimation pour un BESS de 430 kWh dédouané en Tunisie, hors installation (ProTunisie, juin 2026); pas un devis.
+- Le CO₂ net compte la climatisation évitée moins les pertes de batterie; il peut être négatif.
 
 ## Installation
 
@@ -69,7 +76,7 @@ Entraînement public exécuté le **26 novembre 2026** avec 40 arbres et seed 20
 
 Ce sont des métriques de validation sur ces sources précises, pas une preuve de performance en Tunisie ou de gain DERMS. Les deux CSV de prévision couvrent les 24 heures suivant la fin de chaque historique (2010 pour UCI, 2023 pour PVGIS), et ne sont **pas** des prévisions en temps réel pour aujourd'hui.
 
-**Interprétation importante :** le modèle UCI décrit un seul foyer français; PVGIS est une production calculée pour une installation de référence à Tunis, pas une mesure de parc PV. Par défaut, le dashboard utilise les prévisionneurs synthétiques. Le choix **Modèles publics entraînés (UCI / PVGIS)** dans la section Scénario charge les artefacts préentraînés, met la charge à l'échelle de la charge moyenne configurée du site et la production PV à l'échelle de la puissance installée. Les prévisions publiques sélectionnées alimentent alors l'optimiseur, mais ne sont pas des prévisions STEG et leur transfert géographique et temporel reste limité. Les agents BESS/EV/HVAC restent des contrôleurs déterministes, non entraînés par apprentissage automatique; entraîner des contrôleurs sûrs demanderait des données d'état/action, de confort, de consentement et d'exploitation représentatives.
+**Interprétation importante :** le modèle UCI décrit un seul foyer français; PVGIS est une production calculée pour une installation de référence à Tunis, pas une mesure de parc PV. Par défaut, le dashboard utilise les prévisionneurs synthétiques. Le choix **Modèles publics entraînés (UCI / PVGIS)** (page Paramètres, onglet Simulation) charge les artefacts préentraînés, met la charge à l'échelle de la charge moyenne configurée du site et la production PV à l'échelle de la puissance installée. Les prévisions publiques sélectionnées alimentent alors l'optimiseur, mais ne sont pas des prévisions STEG et leur transfert géographique et temporel reste limité. Les agents BESS/EV/HVAC restent des contrôleurs déterministes, non entraînés par apprentissage automatique; entraîner des contrôleurs sûrs demanderait des données d'état/action, de confort, de consentement et d'exploitation représentatives.
 
 ## Tableau de bord
 
@@ -79,47 +86,21 @@ python -m streamlit run dashboard/app.py
 
 Ouvrir ensuite `http://localhost:8501`.
 
-Les six pages partagent le même `ScenarioResult` calculé en mémoire. Tous les contrôles de configuration sont dans la sidebar (sections repliables), les pages ne chargent plus les séries CSV historiques comme source active.
+Les sept pages partagent le même `ScenarioResult` :
 
-### Paramètres et presets
+1. **Synthèse** : résultat principal, courbe de charge, contribution de chaque ressource, état du réseau.
+2. **Pointe du soir** : cinq courbes détaillées et exports CSV / HTML / PNG.
+3. **Pilotage des ressources** : lecture pas à pas de la journée.
+4. **Valeur métier** : économies, intérêt de la batterie, partage des gains, sensibilités.
+5. **Comparaison** : jusqu'à trois scénarios enregistrés face au scénario actif.
+6. **Paramètres** : cas d'étude, hypothèses, Appliquer / Réinitialiser, enregistrement (SQLite).
+7. **Journal d'audit** : événements filtrables du dernier calcul.
 
-| Section | Paramètres modifiables |
-|---|---|
-| Réseau | Nombre de foyers, capacité apparente du transformateur (kVA), surcroît de demande au pic (kW), heure du pic |
-| PV | Puissance installée (kWp) |
-| Batterie BESS | Puissance (kW), capacité (kWh), SOC minimum/maximum/initial, rendement aller-retour |
-| Véhicules électriques | Nombre d'EV, puissance de recharge par véhicule |
-| HVAC et météo | Part pilotable, réduction maximale, température extérieure |
-| Économie | Tarif énergie, prime de pointe, coût de centrale évité, CAPEX BESS/logiciel/intégration, facteur CO₂ |
-| Scénario | Saison, seed aléatoire, source de prévision |
+Cas d'étude disponibles : sans batterie avec climatisation 120 min (départ), batterie 500 kWh, été chaud, forte pénétration EV, sans batterie avec climatisation 45 min.
 
-Les valeurs initiales et hypothèses sont dans `config/scenario_peak_19h.yaml`. Les presets remplissent la sidebar : **Quartier résidentiel Tunis (200 foyers)** reprend les valeurs YAML; **Été chaud (forte clim)** passe à 40 °C avec plus de HVAC pilotable; **Forte pénétration EV** porte la flotte à 250; **Sans batterie** fixe la puissance et la capacité BESS à zéro. Ce sont des cas de démonstration simulés, pas des mesures de terrain.
-
-**Appliquer** valide les valeurs, exécute `run_scenario` et met à jour le résultat partagé. **Réinitialiser** restaure les valeurs YAML et recalcule. **Enregistrer ce scénario** conserve le nom et les paramètres en session et dans la table SQLite `saved_scenarios`. La sélection multiple **Comparer avec les scénarios enregistrés** recalcule les scénarios sauvegardés et les rend disponibles dans la page Comparaison. Les boutons communs **Exporter CSV / HTML / PNG** téléchargent le résultat actuellement appliqué. Un cache de paramètres évite de répéter les mêmes calculs.
-
-### Pages et actions
-
-1. **Vue d'ensemble du réseau** — KPI du scénario actif, tension, fréquence, taux du transformateur et courbes; la limite active du transformateur est affichée sur la courbe.
-2. **Agents DER en temps réel** — sélection d'un pas de 15 minutes; **Lecture / Pause** avance automatiquement chaque seconde, **Étape suivante** avance d'un pas. Les puissances PV/BESS/EV/HVAC et le SOC sont actualisés sur le pas sélectionné.
-3. **Scénario de pointe 19 h** — le sélecteur **Comparer les deux / Sans iDER / Avec iDER** masque réellement la série de charge non sélectionnée. SOC, EV, HVAC, tension et limite transformateur restent visibles; exports de la page en CSV/HTML/PNG.
-4. **Business** — KPI du résultat actif, sélecteur de modèle économique et partage calculé entre agrégateur/prosumer. **Calculer les sensibilités** lance huit scénarios par axe (capacité BESS, nombre d'EV, tarif); chaque point relance le moteur et trace l'écrêtement, l'économie mensuelle et le ROI. Le calcul est mis en cache et s'exécute à la demande car il lance plusieurs simulations.
-5. **Comparaison de scénarios** — tableau de KPI et courbes des scénarios sauvegardés sélectionnés, superposées au scénario actif.
-6. **Journal et audit** — événements émis par le dernier calcul, filtrables par niveau.
-
-Les modèles de partage (**Abonnement SaaS**, **Gagnant-gagnant**, **Pay-per-use**, **Contrat d'efficacité**) et leurs parts/frais/primes sont des hypothèses dans la section `business.business_models` du YAML. Par défaut : 10 % + 150 DT/mois pour SaaS, 30 % pour gagnant-gagnant, 10 % + 0,5 DT/kW écrêté pour pay-per-use et 40 % pour le contrat d'efficacité. Le revenu agrégateur est plafonné aux économies simulées; le reliquat revient au prosumer. Ce sont des paramètres pédagogiques, pas des offres commerciales. La page Business montre aussi MAE/RMSE des prévisionneurs et du baseline de persistance.
-
-Les huit points de sensibilité couvrent 0 à 2 fois la capacité BESS courante, 0 à 2 fois le nombre d'EV courant (avec un minimum d'échelle) et 0 à 2 fois le tarif courant (avec un plancher d'affichage), puis relancent chaque cas via `run_scenario`. Ces plages sont des balayages de démonstration, pas des recommandations d'investissement.
+Le code est réparti entre `dashboard/app.py` (navigation), `views.py` (pages), `figures.py` (graphiques), `state.py` (calculs et état) et `theme.py` (styles).
 
 La source **Synthétique (simulation)** est le défaut. **Modèles publics entraînés (UCI / PVGIS)** charge les artefacts produits par `train_models.py`, normalise la charge UCI à la charge moyenne configurée et multiplie le rendement PVGIS par la capacité PV du site. L'interface signale la limite de transfert : UCI porte sur un foyer français; PVGIS est une estimation, pas une mesure d'installation réelle.
-
-### Captures décrites
-
-- **Vue d'ensemble** : quatre tuiles d'écrêtement/économie, tension, fréquence et charge du transformateur, puis les courbes de charge.
-- **Agents temps réel** : un pas de 15 minutes avec puissances PV/BESS/EV/HVAC, SOC et boutons Lecture/Pause.
-- **Scénario 19 h** : la courbe de charge visible suit le mode choisi; SOC BESS, puissance EV, HVAC et tension restent affichés.
-- **Business** : économies mensuelles, ROI, report de CAPEX, émissions et partage de gains; sensibilités multi-paramètres affichées en courbes.
-- **Comparaison** : KPI et charge après iDER de plusieurs scénarios sauvegardés sur un même graphique.
-- **Journal** : horodatage, niveau et message des événements du dernier calcul.
 
 ## Tests
 
@@ -127,7 +108,7 @@ La source **Synthétique (simulation)** est le défaut. **Modèles publics entra
 python -m pytest -q
 ```
 
-Résultat vérifié dans cet environnement : **32 tests réussis**. Les tests couvrent les profils reproductibles, limites SOC, livraison EV avant départ, confort/durée HVAC, enveloppe PV, tension/fréquence des presets, entraînement et prévisions publiques mises à l'échelle, contraintes LP, reproductibilité/sensibilité des paramètres, partage des revenus, persistance SQLite, changements de KPI via Streamlit `AppTest`, signatures HMAC, ROI et exports PNG.
+Résultat vérifié dans cet environnement : **48 tests réussis**. Les tests couvrent les profils reproductibles, limites SOC, livraison EV avant départ, confort/durée HVAC, enveloppe PV, tension/fréquence des presets, entraînement et prévisions publiques mises à l'échelle, contraintes LP, reproductibilité/sensibilité des paramètres, partage des revenus, persistance SQLite, changements de KPI via Streamlit `AppTest`, signatures HMAC, ROI et exports PNG.
 
 ## Datasets publics pour démarrer l'entraînement
 
@@ -173,7 +154,7 @@ Le détail des composants, tables et flux est dans [docs/architecture.md](docs/a
 | Équipements | PV, BESS, flotte EV, HVAC et mesures réseau simulées |
 | Communication | Bus en mémoire avec topics `der/{type}/{id}/state` et `.../setpoint` |
 | Cloud / Edge | Agent maître DERMS, couche SQLAlchemy/SQLite, stockage des états et KPI |
-| Analytique & IA | Gradient Boosting, baseline persistance, LP SciPy, Isolation Forest |
+| Analytique & IA | Gradient Boosting, baseline persistance, LP SciPy, z-score robuste (Isolation Forest codé mais non utilisé par le DERMS) |
 | Marchés & opérateurs | Contexte STEG/agrégateur/prosumers illustré par le scénario et les KPI économiques synthétiques |
 
 ## Ce qui est simulé et limites
@@ -184,6 +165,11 @@ Le détail des composants, tables et flux est dans [docs/architecture.md](docs/a
 - Le rendement, les coûts en DT, les émissions, la prime de pointe et le CAPEX évité sont des hypothèses modifiables dans `config/scenario_peak_19h.yaml`.
 - HMAC fournit une authentification/intégrité de démonstration. La clé est éphémère si `IDER_HMAC_KEY` n'est pas défini; ce mécanisme n'est pas une gestion de secrets ni un contrôle d'accès de production.
 - Le bus n'est pas un broker distribué; SQLite, l'horloge simulée et l'interface Streamlit ne constituent pas une plateforme opérationnelle.
+- La source de prévision change ce que voit l'optimiseur, ainsi que le PV et la climatisation qui en dérivent; la charge « réelle » des foyers reste synthétique. Sa graine est aussi celle du premier jour d'entraînement, donc ce n'est pas un test indépendant. La production PV utilisée est la prévision elle-même.
+- Avec la prévision publique, le cas de départ passe de 145 à 94 kW d'écrêtement.
+- Sans batterie, la marge est faible (99,6 % de la limite du transformateur). La limite est respectée sur les 11 graines testées, mais le LP ne l'impose pas comme contrainte.
+- Le confort intérieur n'est pas modélisé et le rebond HVAC est sous-estimé (un seul pas de 15 min).
+- Le retour est calculé sur 12 mois identiques, sans actualisation, coûts annuels, équipements de pilotage, ni vieillissement de la batterie.
 
 ## Évolutions possibles
 
@@ -192,6 +178,3 @@ Le détail des composants, tables et flux est dans [docs/architecture.md](docs/a
 - Adaptateur de persistance vers **PostgreSQL** ou **Firebase** derrière la couche `ider/db.py`.
 - Flux de mesures terrain validées, modèle réseau détaillé, gestion des consentements EV/HVAC et secrets rotatifs.
 - Optimisation multi-départs, contraintes de confort individualisées, tarifs horaires réels validés et coûts de vieillissement BESS.
-#   i d e r - a i - o r c h e s t r a t o r  
- #   i d e r - a i - o r c h e s t r a t o r  
- 

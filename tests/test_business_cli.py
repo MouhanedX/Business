@@ -1,6 +1,14 @@
 """Tests de cohérence des calculs de valeur et du chargement CLI."""
 
-from ider.business import calculate_business_kpis
+from dataclasses import replace
+
+import pytest
+
+from ider.business import (
+    battery_break_even_price,
+    calculate_business_kpis,
+    calculate_business_model_revenue,
+)
 from orchestrator import load_config
 
 
@@ -40,3 +48,31 @@ def test_cli_loads_peak_scenario() -> None:
     """La CLI résout le scénario de démonstration depuis le dépôt."""
     config = load_config("peak_19h")
     assert config["scenario"]["name"] == "peak_19h"
+
+
+def test_battery_losses_reduce_savings_and_co2() -> None:
+    """Les pertes sont déduites et une perte nette ne rémunère pas l'agrégateur."""
+    config = load_config("peak_19h")["business"]
+    inputs = {
+        "peak_before_kw": 1200,
+        "peak_after_kw": 970,
+        "hvac_energy_saved_kwh_per_day": 20,
+        "bess_capacity_kwh": 500,
+        "config": config,
+    }
+    ideal = calculate_business_kpis(**inputs)
+    real = calculate_business_kpis(**inputs, battery_loss_kwh_per_day=40)
+
+    assert real.monthly_savings_dt == pytest.approx(ideal.monthly_savings_dt - 40 * 30 * 0.32)
+    assert real.avoided_co2_tonnes_per_year == pytest.approx(-20 * 360 * 0.55 / 1000)
+    revenue = calculate_business_model_revenue(
+        monthly_savings_dt=-50,
+        peak_shaved_kw=10,
+        config=config["business_models"]["Abonnement SaaS"],
+    )
+    assert revenue.aggregator_monthly_revenue_dt == 0
+    assert revenue.prosumer_monthly_revenue_dt == -50
+    cheaper = replace(real, annual_gains_dt=real.annual_gains_dt - 1000)
+    assert battery_break_even_price(
+        with_battery=real, without_battery=cheaper, bess_capacity_kwh=500, lifetime_years=15
+    ) == pytest.approx(30)

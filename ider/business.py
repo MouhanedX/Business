@@ -24,6 +24,9 @@ class BusinessKPIs:
     avoided_grid_capex_dt: float
     avoided_grid_capex_percent: float
     avoided_co2_tonnes_per_year: float
+    co2_hvac_tonnes_per_year: float
+    co2_battery_losses_tonnes_per_year: float
+    battery_loss_kwh_per_day: float
     label: str = "DONNÉES SIMULÉES"
 
 
@@ -42,16 +45,17 @@ def calculate_business_model_revenue(
     config: dict[str, Any],
 ) -> BusinessModelRevenue:
     """Calcule une répartition contractuelle à partir d'hypothèses YAML."""
-    if monthly_savings_dt < 0 or peak_shaved_kw < 0:
-        raise ValueError("Les économies et l'écrêtement doivent être positifs ou nuls")
+    if peak_shaved_kw < 0:
+        raise ValueError("L'écrêtement doit être positif ou nul")
     share = float(config["aggregator_savings_share"])
     fixed_monthly = float(config["fixed_monthly_dt"])
     peak_payment = float(config["peak_shaved_kw_payment_dt"])
     if not 0 <= share <= 1 or min(fixed_monthly, peak_payment) < 0:
         raise ValueError("Les paramètres du modèle économique sont invalides")
+    # Sans économie à partager, l'agrégateur n'est pas rémunéré.
     aggregator_revenue = min(
-        monthly_savings_dt,
-        monthly_savings_dt * share
+        max(0.0, monthly_savings_dt),
+        max(0.0, monthly_savings_dt) * share
         + fixed_monthly
         + peak_shaved_kw * peak_payment,
     )
@@ -68,10 +72,18 @@ def calculate_business_kpis(
     hvac_energy_saved_kwh_per_day: float,
     bess_capacity_kwh: float,
     config: dict[str, Any],
+    battery_loss_kwh_per_day: float = 0.0,
 ) -> BusinessKPIs:
-    """Calcule les économies, le ROI, le report de CAPEX et le CO₂ évité."""
+    """Calcule les économies, le ROI, le report de CAPEX et le CO₂ évité net.
+
+    Seule l'énergie réellement non consommée évite du CO₂ : l'énergie EV est
+    déplacée et celle de la batterie doit être rechargée, pertes comprises. Les
+    pertes réduisent donc les économies d'énergie et le CO₂, qui peut être négatif.
+    """
     if peak_before_kw < 0 or peak_after_kw < 0 or hvac_energy_saved_kwh_per_day < 0:
         raise ValueError("Les puissances et l'énergie économisée doivent être positives")
+    if battery_loss_kwh_per_day < 0:
+        raise ValueError("Les pertes de batterie doivent être positives ou nulles")
     if bess_capacity_kwh < 0:
         raise ValueError("La capacité BESS ne peut pas être négative")
 
@@ -79,7 +91,7 @@ def calculate_business_kpis(
     days_per_month = float(config["days_per_month"])
     peak_duration = float(config["peak_event_hours_per_day"])
     energy_savings = (
-        hvac_energy_saved_kwh_per_day
+        (hvac_energy_saved_kwh_per_day - battery_loss_kwh_per_day)
         * days_per_month
         * float(config["energy_tariff_dt_per_kwh"])
     )
@@ -103,13 +115,11 @@ def calculate_business_kpis(
     network_capex = float(config["avoided_grid_capex_dt"])
     avoided_grid = network_capex * float(config["avoided_grid_capex_fraction"])
     avoided_grid_percent = avoided_grid / network_capex * 100.0 if network_capex else 0.0
-    monthly_peak_energy = peak_shaved * peak_duration * days_per_month
-    co2_tonnes_year = (
-        monthly_peak_energy
-        * float(config["grid_emissions_kg_per_kwh"])
-        * 12.0
-        / 1000.0
+    tonnes_per_daily_kwh = (
+        days_per_month * 12.0 * float(config["grid_emissions_kg_per_kwh"]) / 1000.0
     )
+    co2_hvac = hvac_energy_saved_kwh_per_day * tonnes_per_daily_kwh
+    co2_losses = battery_loss_kwh_per_day * tonnes_per_daily_kwh
     return BusinessKPIs(
         peak_before_kw=peak_before_kw,
         peak_after_kw=peak_after_kw,
@@ -123,5 +133,26 @@ def calculate_business_kpis(
         roi_years=roi_years,
         avoided_grid_capex_dt=avoided_grid,
         avoided_grid_capex_percent=avoided_grid_percent,
-        avoided_co2_tonnes_per_year=co2_tonnes_year,
+        avoided_co2_tonnes_per_year=co2_hvac - co2_losses,
+        co2_hvac_tonnes_per_year=co2_hvac,
+        co2_battery_losses_tonnes_per_year=co2_losses,
+        battery_loss_kwh_per_day=battery_loss_kwh_per_day,
     )
+
+
+def battery_break_even_price(
+    *,
+    with_battery: BusinessKPIs,
+    without_battery: BusinessKPIs,
+    bess_capacity_kwh: float,
+    lifetime_years: float,
+) -> float | None:
+    """Prix (DT/kWh) sous lequel la batterie se rembourse sur sa durée de vie.
+
+    Seul le gain additionnel par rapport au même site sans batterie est compté.
+    Calcul simple, sans actualisation ni dégradation.
+    """
+    if bess_capacity_kwh <= 0:
+        return None
+    extra_gain = with_battery.annual_gains_dt - without_battery.annual_gains_dt
+    return max(0.0, extra_gain * lifetime_years / bess_capacity_kwh)

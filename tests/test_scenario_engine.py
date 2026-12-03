@@ -75,8 +75,8 @@ def test_scenario_parameter_sensitivities_are_physical_and_consistent() -> None:
     larger_bess = run_scenario(replace(params, bess_capacity_kwh=1000.0))
     no_bess = run_scenario(replace(params, bess_capacity_kwh=0.0, bess_power_kw=0.0))
     more_evs = run_scenario(replace(params, ev_count=params.ev_count + 100))
-    higher_price = run_scenario(
-        replace(params, energy_tariff_dt_per_kwh=params.energy_tariff_dt_per_kwh * 2)
+    higher_premium = run_scenario(
+        replace(params, monthly_peak_premium_dt_per_kw=params.monthly_peak_premium_dt_per_kw * 2)
     )
     smaller_transformer = run_scenario(
         replace(params, transformer_capacity_kva=params.transformer_capacity_kva * 0.8)
@@ -86,7 +86,7 @@ def test_scenario_parameter_sensitivities_are_physical_and_consistent() -> None:
     assert no_bess.kpis.peak_shaved_kw > 0
     assert (no_bess.timeseries["bess_kw"] == 0).all()
     assert more_evs.kpis.peak_before_kw > baseline.kpis.peak_before_kw
-    assert higher_price.kpis.monthly_savings_dt > baseline.kpis.monthly_savings_dt
+    assert higher_premium.kpis.monthly_savings_dt > baseline.kpis.monthly_savings_dt
     physical_columns = [
         "peak_before_kw",
         "peak_after_kw",
@@ -99,13 +99,13 @@ def test_scenario_parameter_sensitivities_are_physical_and_consistent() -> None:
     ]
     pd.testing.assert_frame_equal(
         baseline.timeseries[physical_columns],
-        higher_price.timeseries[physical_columns],
+        higher_premium.timeseries[physical_columns],
     )
     assert (
         smaller_transformer.timeseries["transformer_load_pct"].max()
         > baseline.timeseries["transformer_load_pct"].max()
     )
-    for result in (baseline, larger_bess, no_bess, more_evs, higher_price):
+    for result in (baseline, larger_bess, no_bess, more_evs, higher_premium):
         assert result.timeseries["bess_soc"].between(
             result.params.bess_soc_min,
             result.params.bess_soc_max,
@@ -144,3 +144,49 @@ def test_scenario_dict_merges_yaml_defaults_and_validates_values() -> None:
         run_scenario({"unknown_parameter": 1})
     with pytest.raises(ValueError, match="SOC"):
         replace(params, bess_soc_min=0.95)
+
+
+def test_battery_cycle_recharges_and_returns_to_its_initial_soc() -> None:
+    """Le cycle quotidien est répétable et se recharge surtout aux heures solaires."""
+    result = run_scenario(_fast_params())
+    frame, params = result.timeseries, result.params
+
+    assert (frame["bess_kw"] > 0).any() and (frame["bess_kw"] < 0).any()
+    assert frame["bess_soc"].iloc[-1] == pytest.approx(params.bess_initial_soc, abs=1e-6)
+    assert (frame["bess_charge_pv_kw"] <= frame["pv_forecast_kw"] + 1e-6).all()
+    assert frame["bess_charge_pv_kw"].sum() > frame["bess_charge_grid_kw"].sum()
+    assert result.kpis.battery_loss_kwh_per_day > 0
+
+
+def test_ev_catch_up_never_precedes_deferral() -> None:
+    """L'énergie EV rattrapée ne dépasse jamais celle déjà reportée."""
+    frame = run_scenario(_fast_params()).timeseries
+    advance = (frame["ev_kw"] - frame["ev_baseline_kw"]).cumsum() * 0.25
+
+    assert frame["ts"].iloc[0].hour == 7
+    assert advance.max() <= 1e-6
+    assert advance.min() < -1.0
+    assert advance.iloc[-1] == pytest.approx(0.0, abs=1e-6)
+
+
+def test_net_co2_matches_hvac_savings_minus_battery_losses() -> None:
+    """Le CO₂ net suit l'énergie nette réellement évitée."""
+    result = run_scenario(_fast_params())
+    frame = result.timeseries
+    net_kwh = float((frame["peak_before_kw"] - frame["peak_after_kw"]).sum() * 0.25)
+    expected = net_kwh * 30 * 12 * result.params.grid_emissions_kg_per_kwh / 1000
+
+    assert result.kpis.avoided_co2_tonnes_per_year == pytest.approx(expected, abs=1e-3)
+
+
+def test_longer_hvac_control_protects_the_transformer_without_battery() -> None:
+    """À 120 min, le scénario par défaut respecte la limite que 45 min dépasse."""
+    params = orchestrator.default_params(load_config("peak_19h"))
+    limit = params.transformer_capacity_kva * 0.95
+    longer = run_scenario(params).kpis
+    shorter = run_scenario(replace(params, hvac_max_duration_minutes=45.0)).kpis
+
+    assert params.bess_capacity_kwh == 0
+    assert params.hvac_max_duration_minutes == 120
+    assert longer.peak_after_kw < limit < shorter.peak_after_kw
+    assert longer.roi_years < shorter.roi_years

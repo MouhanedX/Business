@@ -6,22 +6,20 @@ from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 
-import numpy as np
 import pandas as pd
 import pytest
 from streamlit.testing.v1 import AppTest
 
-from dashboard.app import (
+from dashboard.app import PAGES
+from dashboard.figures import timeseries_figure, timeseries_png
+from dashboard.state import (
     CONFIG,
-    UI_COLORS,
-    apply_flexibility_controls,
     load_saved_scenarios,
     params_for_preset,
     run_sensitivity_sweep,
     save_named_scenario,
-    timeseries_figure,
-    timeseries_png,
 )
+from dashboard.theme import UI_COLORS, fr
 from ider.business import calculate_business_model_revenue
 from ider.db import create_database
 from orchestrator import ScenarioParams
@@ -49,13 +47,13 @@ def _contrast_ratio(foreground: str, background: str) -> float:
     return (luminances[0] + 0.05) / (luminances[1] + 0.05)
 
 
-def test_dark_theme_and_all_button_states_meet_contrast_requirement() -> None:
+def test_light_theme_and_all_button_states_meet_contrast_requirement() -> None:
     """Le thème et les couleurs réelles des états de boutons respectent WCAG AA."""
     config_path = Path(__file__).resolve().parents[1] / ".streamlit" / "config.toml"
     with config_path.open("rb") as config_file:
         theme = tomllib.load(config_file)["theme"]
 
-    assert theme["base"] == "dark"
+    assert theme["base"] == "light"
     assert theme["primaryColor"] == UI_COLORS["primary"]
     assert theme["backgroundColor"] == UI_COLORS["background"]
     assert theme["secondaryBackgroundColor"] == UI_COLORS["surface"]
@@ -64,23 +62,28 @@ def test_dark_theme_and_all_button_states_meet_contrast_requirement() -> None:
     button_states = (
         ("#FFFFFF", UI_COLORS["primary"]),
         ("#FFFFFF", UI_COLORS["primary_hover"]),
-        ("#FFFFFF", UI_COLORS["action"]),
-        ("#FFFFFF", UI_COLORS["action_hover"]),
         (UI_COLORS["disabled_text"], UI_COLORS["disabled_background"]),
-        (UI_COLORS["focus"], UI_COLORS["background"]),
-        (UI_COLORS["focus"], UI_COLORS["surface"]),
-        ("#FFFFFF", UI_COLORS["reset_hover"]),
+        (UI_COLORS["text"], UI_COLORS["background"]),
+        (UI_COLORS["muted"], UI_COLORS["background"]),
+        (UI_COLORS["muted"], UI_COLORS["surface"]),
+        (UI_COLORS["primary"], UI_COLORS["surface"]),
+        (UI_COLORS["sidebar_text"], UI_COLORS["sidebar"]),
+        ("#FFFFFF", UI_COLORS["sidebar_active"]),
+        (UI_COLORS["warning"], UI_COLORS["warning_background"]),
+        (UI_COLORS["good"], UI_COLORS["good_background"]),
     )
     for foreground, background in button_states:
         assert _contrast_ratio(foreground, background) >= 4.5
 
 
 def test_yaml_presets_change_the_expected_scenario_parameters() -> None:
-    """Les quatre presets sont construits depuis les hypothèses YAML."""
-    residential = params_for_preset("Quartier résidentiel Tunis (200 foyers)")
+    """Les presets sont construits depuis les hypothèses YAML."""
+    residential = params_for_preset("Avec batterie 500 kWh")
     hot_summer = params_for_preset("Été chaud (forte clim)")
     ev_heavy = params_for_preset("Forte pénétration EV")
-    no_battery = params_for_preset("Sans batterie")
+    no_battery = params_for_preset(
+        "Sans batterie, climatisation 120 min (recommandé)"
+    )
 
     assert residential.households == CONFIG["scenario"]["households"]
     assert hot_summer.outdoor_temperature_c == 40
@@ -147,35 +150,78 @@ def test_sensitivity_sweep_runs_the_scenario_for_each_point() -> None:
     assert (sensitivity["monthly_savings_dt"] >= 0).all()
 
 
+APP_PATH = Path(__file__).resolve().parents[1] / "dashboard" / "app.py"
+
+
+def _open(page: str) -> AppTest:
+    app = AppTest.from_file(str(APP_PATH), default_timeout=120).run()
+    return app.radio(key="navigation").set_value(page).run()
+
+
+def _monthly_savings(app: AppTest) -> str:
+    return next(m.value for m in app.metric if m.label == "Économie mensuelle")
+
+
+def test_numbers_use_french_format() -> None:
+    """Les nombres affichés suivent la typographie française."""
+    assert fr(1327.76, 1, "kW") == "1\u00a0327,8\u00a0kW"
+    assert fr(-0.01) == "0"
+    assert fr(-4.64, 1) == "-4,6"
+
+
 def test_streamlit_apply_recalculates_displayed_business_kpi() -> None:
-    """Modifier le tarif et appliquer change le KPI affiché sans changer l'UI source."""
-    app_path = Path(__file__).resolve().parents[1] / "dashboard" / "app.py"
-    app = AppTest.from_file(str(app_path), default_timeout=120).run()
+    """Appliquer une prime change le KPI ; Réinitialiser le restaure."""
+    app = _open("Synthèse")
     before_result = app.session_state["current_scenario_result"]
-    before_display = next(
-        metric.value for metric in app.metric if metric.label == "Économie mensuelle"
-    )
+    before_display = _monthly_savings(app)
+    premium = "param_monthly_peak_premium_dt_per_kw"
 
-    app.number_input(key="sidebar_energy_tariff_dt_per_kwh").set_value(0.64)
-    app.button[0].click().run()
+    app.radio(key="navigation").set_value("Paramètres").run()
+    app.number_input(key=premium).set_value(6.0).run()
+    app.radio(key="navigation").set_value("Synthèse").run()
+    app.radio(key="navigation").set_value("Paramètres").run()
+    assert app.number_input(key=premium).value == 6.0
+    app.button(key="apply_scenario").click().run()
     after_result = app.session_state["current_scenario_result"]
-    after_display = next(
-        metric.value for metric in app.metric if metric.label == "Économie mensuelle"
-    )
-
     assert not app.exception
-    assert after_result.params.energy_tariff_dt_per_kwh == 0.64
+    assert after_result.params.monthly_peak_premium_dt_per_kw == 6.0
     assert after_result.kpis.monthly_savings_dt > before_result.kpis.monthly_savings_dt
-    assert after_display != before_display
+    app.radio(key="navigation").set_value("Synthèse").run()
+    assert _monthly_savings(app) != before_display
 
-    app.button[1].click().run()
-    restored_result = app.session_state["current_scenario_result"]
-    assert restored_result.params.energy_tariff_dt_per_kwh == float(
-        CONFIG["business"]["energy_tariff_dt_per_kwh"]
-    )
-    assert restored_result.kpis.monthly_savings_dt == pytest.approx(
-        before_result.kpis.monthly_savings_dt
-    )
+    app.radio(key="navigation").set_value("Paramètres").run()
+    app.button(key="reset_scenario").click().run()
+    restored = app.session_state["current_scenario_result"]
+    assert restored.params == before_result.params
+    assert restored.kpis == before_result.kpis
+
+
+@pytest.mark.parametrize("page", PAGES)
+def test_every_page_renders_without_exception(page: str) -> None:
+    """Chaque page s'affiche sans erreur."""
+    app = _open(page)
+    assert not app.exception
+    assert app.header[0].value == page
+
+
+def test_playback_controls_advance_the_simulated_time() -> None:
+    """Étape suivante et le curseur changent réellement le pas affiché."""
+    app = _open("Pilotage des ressources")
+    app.button(key="next_simulation_step").click().run()
+    assert app.session_state["simulation_step"] == 1
+    app.select_slider(key="simulation_slider").set_value(40).run()
+    assert not app.exception
+    assert app.session_state["simulation_step"] == 40
+
+
+@pytest.mark.parametrize("name", ["Sans batterie, climatisation 45 min", "Forte pénétration EV"])
+def test_business_page_renders_for_presets(name: str) -> None:
+    """La page métier accepte un site sans batterie ou surchargé."""
+    app = AppTest.from_file(str(APP_PATH), default_timeout=120)
+    app.session_state["scenario_params"] = params_for_preset(name)
+    app.run()
+    app.radio(key="navigation").set_value("Valeur métier").run()
+    assert not app.exception
 
 
 def test_scenario_figure_contains_all_five_series() -> None:
@@ -224,43 +270,6 @@ def test_scenario_selector_filters_real_load_curve() -> None:
     assert before.data[0].name == "Sans iDER"
     assert after.data[0].name == "Avec iDER"
     assert {trace.name for trace in comparison.data} >= {"Sans iDER", "Avec iDER"}
-
-
-def test_business_controls_reoptimize_and_change_curves() -> None:
-    """Les curseurs de batterie et d'EV recalculent réellement le dispatch et les courbes."""
-    steps = 96
-    timestamps = pd.date_range("2026-01-01", periods=steps, freq="15min")
-    hour = timestamps.hour.to_numpy()
-    frame = pd.DataFrame(
-        {
-            "ts": timestamps,
-            "base_load_kw": 600.0 + 400.0 * np.exp(-0.5 * ((hour - 19.0) / 2.2) ** 2),
-            "pv_kw": 0.0,
-            "ev_baseline_kw": np.where((hour >= 17) & (hour <= 21), 80.0, 0.0),
-            "hvac_baseline_kw": 120.0,
-        }
-    )
-
-    small_bess = apply_flexibility_controls(
-        frame,
-        bess_capacity_kwh=100.0,
-        ev_count=100,
-    )
-    large_bess = apply_flexibility_controls(
-        frame,
-        bess_capacity_kwh=1000.0,
-        ev_count=100,
-    )
-    no_evs = apply_flexibility_controls(
-        frame,
-        bess_capacity_kwh=500.0,
-        ev_count=0,
-    )
-
-    assert large_bess.attrs["optimization_success"]
-    assert large_bess["peak_after_kw"].max() < small_bess["peak_after_kw"].max()
-    assert not np.allclose(small_bess["bess_kw"], large_bess["bess_kw"])
-    assert (no_evs["ev_kw"] == 0).all()
 
 
 def test_scenario_figure_exports_to_png() -> None:

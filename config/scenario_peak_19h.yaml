@@ -7,6 +7,7 @@ scenario:
   simulation_days: 30
   households: 200
   peak_hour: 19
+  horizon_start_hour: 7
   season: summer
   outdoor_temperature_c: 30
   currency: DT
@@ -52,7 +53,7 @@ devices:
     capacity_kwh: 500
     soc_min: 0.10
     soc_max: 0.90
-    initial_soc: 0.80
+    initial_soc: 0.20
     round_trip_efficiency: 0.90
   ev:
     count: 100
@@ -65,7 +66,7 @@ devices:
     p_max_kw_each: 8
     controllable_share: 0.20
     max_reduction_fraction: 0.18
-    max_duration_minutes: 45
+    max_duration_minutes: 120
     rebound_fraction: 0.05
 
 forecast:
@@ -83,7 +84,11 @@ training_data:
   pvgis_end_year: 2023
 
 presets:
-  "Quartier résidentiel Tunis (200 foyers)": {}
+  # Le premier cas est le scénario de départ du dashboard et de la CLI.
+  "Sans batterie, climatisation 120 min (recommandé)":
+    bess_power_kw: 0
+    bess_capacity_kwh: 0
+  "Avec batterie 500 kWh": {}
   "Été chaud (forte clim)":
     season: summer
     outdoor_temperature_c: 40
@@ -92,12 +97,17 @@ presets:
   "Forte pénétration EV":
     ev_count: 250
     ev_charger_power_kw: 7.4
-  "Sans batterie":
+  "Sans batterie, climatisation 45 min":
     bess_power_kw: 0
     bess_capacity_kwh: 0
+    hvac_max_duration_minutes: 45
 
 optimizer:
-  bess_cost_weight: 0.001
+  # La batterie perd de l'énergie à chaque cycle : EV et climatisation passent avant.
+  bess_cost_weight: 0.03
+  bess_pv_charge_cost_weight: 0.001
+  bess_grid_charge_cost_weight: 0.01
+  rebound_cost_weight: 0.05
   ev_shift_cost_weight: 0.01
   hvac_reduction_cost_weight: 0.02
   max_peak_shaving_kw: 250
@@ -107,7 +117,10 @@ business:
   monthly_peak_premium_dt_per_kw: 2.87
   peak_plant_avoided_dt_per_kwh: 0.18
   peak_event_hours_per_day: 0.25
-  bess_capex_dt_per_kwh: 45
+  # Repère Tunisie : BESS 430 kWh estimé 353 000-387 000 DT dédouané, hors installation
+  # (ProTunisie, juin 2026), soit 821-900 DT/kWh ; milieu de fourchette. Pas un devis.
+  bess_capex_dt_per_kwh: 860
+  bess_lifetime_years: 15
   software_capex_dt: 8000
   integration_capex_dt: 7500
   avoided_grid_capex_dt: 450000
